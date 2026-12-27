@@ -2,17 +2,24 @@ name: Update Daily VWAP
 
 on:
   schedule:
-    - cron: "0 16 * * *"
+    - cron: "0 16 * * *" # 00:00 SGT (16:00 UTC)
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
 
 jobs:
-  update:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
 
       - name: Fetch VWAP snapshot
         run: |
@@ -35,20 +42,28 @@ jobs:
                 vwap: latest ? latest.vwap : null,
                 datetime: latest ? latest.datetime : null
               });
-              await sleep(600);
+              await sleep(600); // stay safely under 2 requests/sec
             }
             const out = { updated_at: new Date().toISOString(), items: results };
             fs.writeFileSync("docs/vwap.json", JSON.stringify(out, null, 2) + "\n");
           })().catch(err => { console.error(err); process.exit(1); });
           '
 
-      - name: Commit updated vwap.json
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/vwap.json
-          if ! git diff --staged --quiet; then
-            git commit -m "chore: daily VWAP update"
-            git pull --rebase origin main
-            git push
-          fi
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload docs folder as Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./docs
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
