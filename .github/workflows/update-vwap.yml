@@ -1,81 +1,54 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Daily VWAP Tracker</title>
-  <style>
-    body {
-      font-family: system-ui, -apple-system, sans-serif;
-      max-width: 720px;
-      margin: 2rem auto;
-      padding: 0 1rem;
-      color: #111827;
-    }
-    h1 { margin-bottom: 0.25rem; }
-    .meta { color: #4b5563; font-size: 0.9rem; margin-top: 0; }
-    table { width: 100%; border-collapse: collapse; margin-top: 1.25rem; }
-    th, td { text-align: left; padding: 0.7rem 0.6rem; border-bottom: 1px solid #e5e7eb; }
-    th { font-size: 0.85rem; color: #374151; text-transform: uppercase; letter-spacing: 0.03em; }
-    td.num { font-variant-numeric: tabular-nums; font-weight: 600; }
-    td.date { color: #6b7280; font-size: 0.85rem; }
-  </style>
-</head>
-<body>
-  <h1>Daily VWAP Tracker</h1>
-  <p class="meta" id="updated">Loading…</p>
-  <table>
-    <thead>
-      <tr>
-        <th>Resource</th>
-        <th>Quality</th>
-        <th>VWAP</th>
-        <th>Calculated (SGT)</th>
-      </tr>
-    </thead>
-    <tbody id="rows"></tbody>
-  </table>
-  <script>
-    const formatSgt = iso =>
-      iso
-        ? new Date(iso).toLocaleString("en-SG", {
-            timeZone: "Asia/Singapore",
-            year: "numeric",
-            month: "short",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit"
-          })
-        : "—";
+name: Update Daily VWAP
 
-    const formatVwap = value =>
-      typeof value === "number" && Number.isFinite(value)
-        ? value.toFixed(3)
-        : "—";
+on:
+  schedule:
+    - cron: "0 16 * * *"
+  workflow_dispatch:
 
-    fetch("./vwap.json?t=" + Date.now())
-      .then(r => r.json())
-      .then(data => {
-        document.getElementById("updated").textContent = data.updated_at
-          ? "Last synced: " + formatSgt(data.updated_at) + " SGT"
-          : "Waiting for first daily sync…";
+permissions:
+  contents: write
 
-        const tbody = document.getElementById("rows");
-        tbody.innerHTML = (data.items || [])
-          .map(
-            item => `
-              <tr>
-                <td>${item.label}</td>
-                <td>Q${item.quality}</td>
-                <td class="num">${formatVwap(item.vwap)}</td>
-                <td class="date">${formatSgt(item.datetime)}</td>
-              </tr>`
-          )
-          .join("");
-      })
-      .catch(() => {
-        document.getElementById("updated").textContent = "Unable to load VWAP data.";
-      });
-  </script>
-</body>
-</html>
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch VWAP snapshot
+        run: |
+          node -e '
+          const fs = require("fs");
+          const items = JSON.parse(fs.readFileSync("docs/items.json", "utf8"));
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          (async () => {
+            const results = [];
+            for (const item of items) {
+              const url = `https://api.simcotools.com/v1/realms/${item.realm}/market/vwaps/${item.item_no}/${item.quality}`;
+              const res = await fetch(url, { headers: { Accept: "application/json" } });
+              if (!res.ok) throw new Error(`HTTP ${res.status} for ${item.label}`);
+              const body = await res.json();
+              const list = Array.isArray(body.vwaps) ? body.vwaps : [];
+              list.sort((a, b) => new Date(b.datetime) - new Date(a.datetime));
+              const latest = list[0] ?? null;
+              results.push({
+                ...item,
+                vwap: latest ? latest.vwap : null,
+                datetime: latest ? latest.datetime : null
+              });
+              await sleep(600);
+            }
+            const out = { updated_at: new Date().toISOString(), items: results };
+            fs.writeFileSync("docs/vwap.json", JSON.stringify(out, null, 2) + "\n");
+          })().catch(err => { console.error(err); process.exit(1); });
+          '
+
+      - name: Commit updated vwap.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/vwap.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: daily VWAP update"
+            git pull --rebase origin main
+            git push
+          fi
