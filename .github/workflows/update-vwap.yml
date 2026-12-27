@@ -19,15 +19,24 @@ jobs:
           node -e '
           const fs = require("fs");
           const items = JSON.parse(fs.readFileSync("docs/items.json", "utf8"));
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
           (async () => {
             const results = [];
             for (const item of items) {
               const url = `https://api.simcotools.com/v1/realms/${item.realm}/market/vwaps/${item.item_no}/${item.quality}`;
-              const res = await fetch(url);
+              const res = await fetch(url, { headers: { Accept: "application/json" } });
               if (!res.ok) throw new Error(`HTTP ${res.status} for ${item.label}`);
               const body = await res.json();
-              const vwap = body.vwap ?? body.price ?? body.data?.vwap ?? null;
-              results.push({ ...item, vwap });
+              const list = Array.isArray(body.vwaps) ? body.vwaps : [];
+              // Sort newest first just in case the API order varies
+              list.sort((a, b) => new Date(b.datetime) - new Date(a.datetime));
+              const latest = list[0] ?? null;
+              results.push({
+                ...item,
+                vwap: latest ? latest.vwap : null,
+                datetime: latest ? latest.datetime : null
+              });
+              await sleep(600); // stay safely under 2 requests/sec
             }
             const out = { updated_at: new Date().toISOString(), items: results };
             fs.writeFileSync("docs/vwap.json", JSON.stringify(out, null, 2) + "\n");
