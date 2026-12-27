@@ -1,0 +1,45 @@
+name: Update Daily VWAP
+
+on:
+  schedule:
+    - cron: "0 16 * * *" # 00:00 SGT (16:00 UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch VWAP snapshot
+        run: |
+          node -e '
+          const fs = require("fs");
+          const items = JSON.parse(fs.readFileSync("docs/items.json", "utf8"));
+          (async () => {
+            const results = [];
+            for (const item of items) {
+              const url = `https://api.simcotools.com/v1/realms/${item.realm}/market/vwaps/${item.item_no}/${item.quality}`;
+              const res = await fetch(url);
+              if (!res.ok) throw new Error(`HTTP ${res.status} for ${item.label}`);
+              const body = await res.json();
+              const vwap = body.vwap ?? body.price ?? body.data?.vwap ?? null;
+              results.push({ ...item, vwap });
+            }
+            const out = { updated_at: new Date().toISOString(), items: results };
+            fs.writeFileSync("docs/vwap.json", JSON.stringify(out, null, 2) + "\n");
+          })().catch(err => { console.error(err); process.exit(1); });
+          '
+
+      - name: Commit updated vwap.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/vwap.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: daily VWAP update"
+            git push
+          fi
