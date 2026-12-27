@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Daily VWAP Tracker</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { text-align: left; padding: 0.65rem; border-bottom: 1px solid #e5e7eb; }
+    .meta { color: #4b5563; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <h1>Daily VWAP Tracker</h1>
+  <p class="meta" id="updated">Loading…</p>
+  <table>
+    <thead>
+      <tr><th>Resource</th><th>Quality</th><th>VWAP</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <script>
+    fetch("./vwap.json?t=" + Date.now())
+      .then(r => r.json())
+      .then(data => {
+        const el = document.getElementById("updated");
+        el.textContent = data.updated_at
+          ? "Last updated: " + new Date(data.updated_at).toLocaleString("en-SG", { timeZone: "Asia/Singapore" }) + " SGT"
+          : "Waiting for first daily sync…";
+        const tbody = document.getElementById("rows");
+        tbody.innerHTML = (data.items || []).map(item =>
+          `<tr><td>${item.label}</td><td>Q${item.quality}</td><td>${item.vwap ?? "—"}</td></tr>`
+        ).join("");
+      });
+  </script>
+</body>
+</html>
